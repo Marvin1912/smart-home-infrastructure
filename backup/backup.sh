@@ -2,8 +2,16 @@
 #
 # backup.sh - Encrypted PostgreSQL database backup
 #
-# Creates a full database dump (all schemas and data), compresses it,
+# Creates a full database dump (all schemas; data except excluded tables), compresses it,
 # encrypts it using hybrid RSA+AES encryption, and packages it as a zip file.
+#
+# The data of the schema "dictionary" (kaikki.org English dictionary, 0.2-1 GB)
+# is excluded from the dump by default (EXCLUDE_TABLE_DATA). The table structure
+# stays in the dump, only the rows are omitted. The data can be re-imported at
+# any time from the kaikki file and does not need to be backed up. After a
+# restore the dictionary tables are therefore empty and the kaikki import
+# (Marvin1912/backend#292) has to be run again.
+# The schema "vocabulary" (incl. the DeepL translation cache) is NOT excluded.
 #
 # Usage: ./backup.sh [--output-dir DIR] [--public-key PATH] [--watch-dir DIR]
 #
@@ -16,6 +24,8 @@
 #   BACKUP_DIR   - Output directory for backups (default: ./backups)
 #   PUBLIC_KEY   - Path to RSA public key (default: ./keys/backup_public.pem)
 #   WATCH_DIR    - Directory to atomically move the final zip into (optional, for file-watcher integration)
+#   EXCLUDE_TABLE_DATA - Comma-separated pg_dump table patterns whose data is excluded,
+#                        e.g. "dictionary.*,other.big_table" (default: dictionary.*; empty = exclude nothing)
 
 set -euo pipefail
 
@@ -35,6 +45,8 @@ export PGPASSWORD="${PGPASSWORD:-password}"
 BACKUP_DIR="${BACKUP_DIR:-${SCRIPT_DIR}/backups}"
 PUBLIC_KEY="${PUBLIC_KEY:-${SCRIPT_DIR}/keys/backup_public.pem}"
 WATCH_DIR="${WATCH_DIR:-}"
+# Note: ${VAR-default} (no colon) so that an explicitly empty value disables the exclusion
+EXCLUDE_TABLE_DATA="${EXCLUDE_TABLE_DATA-dictionary.*}"
 
 # Parse command-line arguments
 while [[ $# -gt 0 ]]; do
@@ -68,6 +80,7 @@ while [[ $# -gt 0 ]]; do
             echo "  BACKUP_DIR   Output directory (default: ./backups)"
             echo "  PUBLIC_KEY   RSA public key path (default: ./keys/backup_public.pem)"
             echo "  WATCH_DIR    Watch directory for atomic move (optional)"
+            echo "  EXCLUDE_TABLE_DATA  Comma-separated table patterns whose data is not dumped (default: dictionary.*; empty = none)"
             exit 0
             ;;
         *)
@@ -153,8 +166,22 @@ validate_public_key
 # Create backup directory
 mkdir -p "${BACKUP_DIR}"
 
-# Step 1: Dump the entire database (all schemas and data)
+# Step 1: Dump the entire database (all schemas; data of excluded tables is omitted)
 log "Step 1/6: Dumping database..."
+PG_DUMP_EXCLUDE_ARGS=()
+if [[ -n "${EXCLUDE_TABLE_DATA}" ]]; then
+    IFS=',' read -r -a EXCLUDE_PATTERNS <<< "${EXCLUDE_TABLE_DATA}"
+    for pattern in "${EXCLUDE_PATTERNS[@]}"; do
+        # trim surrounding whitespace
+        pattern="${pattern#"${pattern%%[![:space:]]*}"}"
+        pattern="${pattern%"${pattern##*[![:space:]]}"}"
+        if [[ -n "${pattern}" ]]; then
+            PG_DUMP_EXCLUDE_ARGS+=("--exclude-table-data=${pattern}")
+            log "  Excluding table data: ${pattern}"
+        fi
+    done
+fi
+
 pg_dump \
     --host="${DB_HOST}" \
     --port="${DB_PORT}" \
@@ -164,6 +191,7 @@ pg_dump \
     --no-owner \
     --no-privileges \
     --verbose \
+    ${PG_DUMP_EXCLUDE_ARGS[@]+"${PG_DUMP_EXCLUDE_ARGS[@]}"} \
     --file="${DUMP_FILE}" \
     2>&1 | while IFS= read -r line; do log "  pg_dump: ${line}"; done
 

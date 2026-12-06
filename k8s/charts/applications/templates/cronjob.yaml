@@ -108,6 +108,8 @@ spec:
                   value: {{ .Values.cronjobs.dbBackup.env.publicKey | quote }}
                 - name: WATCH_DIR
                   value: {{ .Values.cronjobs.dbBackup.env.watchDir | quote }}
+                - name: EXCLUDE_TABLE_DATA
+                  value: {{ .Values.cronjobs.dbBackup.env.excludeTableData | quote }}
               resources:
                 requests:
                   memory: {{ .Values.cronjobs.dbBackup.resources.requests.memory | quote }}
