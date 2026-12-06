@@ -106,6 +106,9 @@ cronjobs:
       dbName: "costs"
       dbUser: "marvin"
       backupDir: "/data/backup"
+      # Comma-separated pg_dump table patterns whose data is not backed up (structure stays).
+      # dictionary.* = kaikki dictionary, re-importable. Empty = exclude nothing.
+      excludeTableData: "dictionary.*"
       publicKey: ""
       watchDir: "/data/backup/watch"
     resources:
