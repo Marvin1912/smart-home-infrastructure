@@ -16,6 +16,11 @@ spec:
       labels:
         app: wikijs
     spec:
+      # Wiki.js (node) runs as PID 1 and does not reap orphaned git child processes of the
+      # git storage sync. The zombies pile up until the pid limit is hit and the sync fails
+      # with "cannot fork()". With a shared process namespace the pause container is PID 1
+      # and reaps them.
+      shareProcessNamespace: true
       containers:
         - name: wikijs
           image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
